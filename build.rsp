@@ -73,6 +73,7 @@ Core\SmartProcessGovernor.cs
 Database\AccountGroupDB.cs
 Database\CommonSQL.cs
 Database\KichBanThongKeDB.cs
+Database\UnifiedInboxDB.cs
 Forms\Controls\ucContact.cs
 Forms\Controls\ucContact2.cs
 Forms\Controls\ucContact3.cs
@@ -251,6 +252,7 @@ Forms\fTienIchLocTrung.cs
 Forms\fTienIchTestSpinContent.cs
 Forms\fTuongTacBaiViet.cs
 Forms\fTuongTacProfile.cs
+Forms\fUnifiedInbox.cs
 Forms\fUpdateData.cs
 Forms\fUpdateData2.cs
 Forms\fViewChrome.cs
@@ -258,6 +260,7 @@ Helpers\AccountInfoAutomationHelper.cs
 Helpers\AccountWarmUpHelper.cs
 Helpers\AppIconHelper.cs
 Helpers\EmojiIconHelper.cs
+Helpers\FacebookUnifiedInboxHelper.cs
 Helpers\FacebookFriendAutomationHelper.cs
 Helpers\FriendAutomationHelper.cs
 Helpers\GeminiVisionCaptchaHelper.cs

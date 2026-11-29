@@ -66,6 +66,10 @@ namespace LushCareTests
                 TestDatabaseAutoBackupHubSuite();
                 TestQuickSelectorSuite();
                 TestJevSecureConfigurationSuite();
+                TestUnifiedInboxSuite();
+                LushCare.Tests.TestStage3Lifecycle.RunAll();
+                passedCount += LushCare.Tests.TestStage3Lifecycle.passCount;
+                failedCount += (LushCare.Tests.TestStage3Lifecycle.totalCount - LushCare.Tests.TestStage3Lifecycle.passCount);
             }
 #endif
 
@@ -847,6 +851,46 @@ namespace LushCareTests
                 rejected = true;
             }
             Assert(rejected, "Từ chối Choice thiếu probabilities thay vì đoán", "");
+            Console.WriteLine();
+        }
+
+        static void TestUnifiedInboxSuite()
+        {
+            Console.WriteLine("--- 10. KIỂM THỬ HỘP THƯ HỢP NHẤT UNIFIED INBOX & AI REPLY ---");
+
+            // Test 1: Khởi tạo database và bảng
+            UnifiedInboxDB.InitDatabase();
+            string dbPath = UnifiedInboxDB.GetDatabasePath();
+            Assert(File.Exists(dbPath), "Khởi tạo bảng inbox_threads và inbox_messages thành công", $"- DB: {Path.GetFileName(dbPath)}");
+
+            // Test 2: Nạp danh sách threads
+            var threads = UnifiedInboxDB.GetThreads();
+            Assert(threads != null && threads.Count >= 2, "GetThreads nạp danh sách hội thoại hợp nhất", $"- Số threads: {threads?.Count}");
+
+            // Test 3: Lọc thread theo Profile và Fanpage
+            var pageThreads = threads.Where(t => t.IsPage).ToList();
+            var profileThreads = threads.Where(t => !t.IsPage).ToList();
+            Assert(pageThreads.Count > 0 && profileThreads.Count > 0, "Phân tách chính xác hội thoại giữa Fanpage và Nick cá nhân", $"- Fanpage: {pageThreads.Count}, Profile: {profileThreads.Count}");
+
+            // Test 4: Lấy danh sách tin nhắn của cuộc hội thoại
+            string sampleThreadId = threads[0].ThreadId;
+            var messages = UnifiedInboxDB.GetMessages(sampleThreadId);
+            Assert(messages != null && messages.Count > 0, "GetMessages nạp chi tiết lịch sử tin nhắn", $"- Số tin nhắn: {messages?.Count}");
+
+            // Test 5: Gửi tin nhắn phản hồi và cập nhật Snippet
+            string testReply = "Chào bạn, đây là tin nhắn phản hồi kiểm thử tự động!";
+            UnifiedInboxDB.SaveOutgoingMessage(sampleThreadId, threads[0].AccountUid, threads[0].AccountName, testReply);
+            var updatedThreads = UnifiedInboxDB.GetThreads(threads[0].AccountUid);
+            var targetThread = updatedThreads.FirstOrDefault(t => t.ThreadId == sampleThreadId);
+            Assert(targetThread != null && targetThread.Snippet.Contains("Chào bạn"), "SaveOutgoingMessage lưu tin nhắn và cập nhật Snippet hội thoại", "");
+
+            // Test 6: AI Reply Generator
+            string aiPrice = FacebookUnifiedInboxHelper.GenerateAIReply("Cho mình hỏi giá sản phẩm này bao nhiêu?");
+            Assert(aiPrice.Contains("giá") || aiPrice.Contains("ưu đãi"), "AI Reply sinh câu trả lời tự động cho câu hỏi Giá sản phẩm", "");
+
+            string aiWarranty = FacebookUnifiedInboxHelper.GenerateAIReply("Chính sách bảo hành và đổi trả thế nào?");
+            Assert(aiWarranty.Contains("bảo hành") || aiWarranty.Contains("12 tháng"), "AI Reply sinh câu trả lời tự động cho câu hỏi Bảo hành", "");
+
             Console.WriteLine();
         }
 
