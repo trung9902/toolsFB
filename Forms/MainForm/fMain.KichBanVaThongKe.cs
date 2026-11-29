@@ -149,6 +149,30 @@ public partial class fMain
             mnuThongKe.DropDownItems.Add(mnuLichSuDangBai);
             mnuThongKe.DropDownItems.Add(mnuLichSuBinhLuan);
 
+            ToolStripMenuItem mnuUnifiedInbox = new ToolStripMenuItem
+            {
+                Name = "mnuUnifiedInbox",
+                Text = "Hộp thư hợp nhất (Unified Inbox)",
+                Font = mnuThongKe.Font,
+                Image = scriptIcon,
+                ImageScaling = ToolStripItemImageScaling.None
+            };
+            mnuUnifiedInbox.Click += (s, e) =>
+            {
+                try
+                {
+                    using (var f = new fUnifiedInbox())
+                    {
+                        f.ShowDialog(this);
+                    }
+                }
+                catch (Exception ex)
+                {
+                    MessageBox.Show("Lỗi hiển thị Hộp thư hợp nhất: " + ex.Message, "Lỗi", MessageBoxButtons.OK, MessageBoxIcon.Error);
+                }
+            };
+            mnuThongKe.DropDownItems.Add(mnuUnifiedInbox);
+
             // Gắn "Kịch bản riêng" vào menu con "Chức năng" để giữ root context menu gọn gàng
             if (this.C29582AA != null && !this.C29582AA.DropDownItems.Contains(mnuKichBanRieng))
             {
@@ -269,6 +293,30 @@ public partial class fMain
 
                     int topInsertIndex = this.D39C9728.Items.Count > 1 ? this.D39C9728.Items.Count - 1 : this.D39C9728.Items.Count;
                     this.D39C9728.Items.Insert(topInsertIndex, mnuThongKeTop);
+
+                    ToolStripMenuItem mnuUnifiedInboxTop = new ToolStripMenuItem
+                    {
+                        Name = "mnuUnifiedInboxTop",
+                        Text = "Hộp thư hợp nhất",
+                        Font = this.D39C9728.Font,
+                        Image = scriptIcon,
+                        ImageScaling = ToolStripItemImageScaling.None
+                    };
+                    mnuUnifiedInboxTop.Click += (s, e) =>
+                    {
+                        try
+                        {
+                            using (var f = new fUnifiedInbox())
+                            {
+                                f.ShowDialog(this);
+                            }
+                        }
+                        catch (Exception ex)
+                        {
+                            MessageBox.Show("Lỗi hiển thị Hộp thư hợp nhất: " + ex.Message, "Lỗi", MessageBoxButtons.OK, MessageBoxIcon.Error);
+                        }
+                    };
+                    this.D39C9728.Items.Insert(topInsertIndex + 1, mnuUnifiedInboxTop);
                 }
             }
 

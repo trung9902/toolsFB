@@ -3,7 +3,7 @@
     <OutputType>Exe</OutputType>
     <TargetFramework>net48</TargetFramework>
     <LangVersion>latest</LangVersion>
-    <OutputPath>..\bin\Debug\net48\</OutputPath>
+    <OutputPath>..\bin\Debug\</OutputPath>
     <AppendTargetFrameworkToOutputPath>false</AppendTargetFrameworkToOutputPath>
     <AssemblyName>TestModuleVerification</AssemblyName>
     <StartupObject>LushCareTests.Program</StartupObject>
@@ -19,7 +19,8 @@
 
   <ItemGroup>
     <Reference Include="LushCare">
-      <HintPath Condition="'$(LushCareAssemblyPath)' == ''">..\bin\Debug\net48\LushCare.exe</HintPath>
+      <HintPath Condition="'$(LushCareAssemblyPath)' == '' and Exists('..\bin\Debug\LushCare.exe')">..\bin\Debug\LushCare.exe</HintPath>
+      <HintPath Condition="'$(LushCareAssemblyPath)' == '' and !Exists('..\bin\Debug\LushCare.exe')">..\bin\Debug\net48\LushCare.exe</HintPath>
       <HintPath Condition="'$(LushCareAssemblyPath)' != ''">$(LushCareAssemblyPath)</HintPath>
       <Private>False</Private>
     </Reference>

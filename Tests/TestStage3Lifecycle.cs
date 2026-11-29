@@ -6,12 +6,12 @@ using LushCare.Browser;
 
 namespace LushCare.Tests
 {
-    class TestStage3Lifecycle
+    public class TestStage3Lifecycle
     {
-        static int passCount = 0;
-        static int totalCount = 0;
+        public static int passCount = 0;
+        public static int totalCount = 0;
 
-        static void Main(string[] args)
+        public static void RunAll(string[] args = null)
         {
             Console.WriteLine("================================================================================");
             Console.WriteLine("    LUSHCARE GLOBAL - GIAI ĐOẠN 3: KIỂM THỬ DRIVER VÀ WINDOWS JOB OBJECT        ");
@@ -193,18 +193,28 @@ class Program
             File.WriteAllText(helperSource, code);
 
             string baseDir = AppDomain.CurrentDomain.BaseDirectory;
-            string jobObjectSource = Path.Combine(baseDir, "Browser", "JobObject.cs");
+            string jobObjectSource = Path.Combine(baseDir, "..", "..", "Browser", "JobObject.cs");
             if (!File.Exists(jobObjectSource))
             {
-                jobObjectSource = Path.Combine(baseDir, "..", "Browser", "JobObject.cs");
+                jobObjectSource = Path.Combine(Directory.GetCurrentDirectory(), "Browser", "JobObject.cs");
             }
             if (!File.Exists(jobObjectSource))
             {
-                jobObjectSource = "C:/Users/Admin/Documents/toolsFB/Browser/JobObject.cs";
+                jobObjectSource = Path.Combine(baseDir, "Browser", "JobObject.cs");
+            }
+
+            string cscPath = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Windows), "Microsoft.NET", "Framework64", "v4.0.30319", "csc.exe");
+            if (!File.Exists(cscPath))
+            {
+                cscPath = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Windows), "Microsoft.NET", "Framework", "v4.0.30319", "csc.exe");
+            }
+            if (!File.Exists(cscPath))
+            {
+                cscPath = "C:/Users/Admin/.nuget/packages/microsoft.net.compilers/3.9.0/tools/csc.exe";
             }
 
             ProcessStartInfo cscPsi = new ProcessStartInfo(
-                "C:/Users/Admin/.nuget/packages/microsoft.net.compilers/3.9.0/tools/csc.exe",
+                cscPath,
                 string.Format("/target:exe /out:\"{0}\" /r:System.dll \"{1}\" \"{2}\"",
                     helperExe,
                     helperSource,
