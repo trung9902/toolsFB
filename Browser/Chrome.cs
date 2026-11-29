@@ -235,6 +235,8 @@ public class Chrome : IDisposable
 		set
 		{
 			process_0 = value;
+			_sessionProcess0Id = 0;
+			_sessionProcess0StartTime = null;
 			if (value != null)
 			{
 				try
@@ -258,6 +260,8 @@ public class Chrome : IDisposable
 		set
 		{
 			process_1 = value;
+			_sessionProcess1Id = 0;
+			_sessionProcess1StartTime = null;
 			if (value != null)
 			{
 				try
@@ -1430,8 +1434,8 @@ public class Chrome : IDisposable
 				IL_125e:
 				if (!PreserveSession && ex3.ToString().Contains("session timed out after"))
 				{
-					try { if (Process_0 != null && !Process_0.HasExited) Process_0.Kill(); } catch {}
-					try { if (Process_1 != null && !Process_1.HasExited) Process_1.Kill(); } catch {}
+					TerminateOwnedSessionProcessSafely(Process_0, _sessionProcess0Id, _sessionProcess0StartTime, "chrome");
+					TerminateOwnedSessionProcessSafely(Process_1, _sessionProcess1Id, _sessionProcess1StartTime, "chromedriver");
 				}
 				method_46(ex3, "chrome.Open()");
 				break;
@@ -3073,6 +3077,17 @@ public class Chrome : IDisposable
 		return text.ToLower() == "true";
 	}
 
+	private static void TerminateOwnedSessionProcessSafely(Process process, int recordedPid, DateTime? recordedStartTime, string expectedNameKeyword)
+	{
+		try
+		{
+			JobObject.VerifyAndTerminateOwnedProcess(process, recordedPid, recordedStartTime, expectedNameKeyword);
+		}
+		catch
+		{
+		}
+	}
+
 	public bool A4B307B3(int C123C431 = 10)
 	{
 		try
@@ -3139,30 +3154,11 @@ public class Chrome : IDisposable
 		{
 		}
 
-		// Chi chay fallback taskkill neu tien trinh van con song va DA XAC MINH thuoc phien.
-		// HasExited rieng le chua du de xac minh quyen so huu (phong ngua PID recycling va tranh anh huong Chrome ngoai phien).
+		// Chi ket thuc fallback truc tiep tren CUNG handle da xac minh thuoc phien (khong dung taskkill theo PID de tranh TOCTOU PID-recycling).
 		try
 		{
-			if (JobObject.IsSessionProcessStillAliveAndOwned(Process_1, _sessionProcess1Id, _sessionProcess1StartTime, "chromedriver"))
-			{
-				try
-				{
-					int p1Id = Process_1 != null ? Process_1.Id : _sessionProcess1Id;
-					var psi = new ProcessStartInfo("taskkill", $"/pid {p1Id} /T /F") { CreateNoWindow = true, UseShellExecute = false };
-					Process.Start(psi)?.WaitForExit(1500);
-				}
-				catch { }
-			}
-			if (JobObject.IsSessionProcessStillAliveAndOwned(Process_0, _sessionProcess0Id, _sessionProcess0StartTime, "chrome"))
-			{
-				try
-				{
-					int p0Id = Process_0 != null ? Process_0.Id : _sessionProcess0Id;
-					var psi = new ProcessStartInfo("taskkill", $"/pid {p0Id} /T /F") { CreateNoWindow = true, UseShellExecute = false };
-					Process.Start(psi)?.WaitForExit(1500);
-				}
-				catch { }
-			}
+			TerminateOwnedSessionProcessSafely(Process_1, _sessionProcess1Id, _sessionProcess1StartTime, "chromedriver");
+			TerminateOwnedSessionProcessSafely(Process_0, _sessionProcess0Id, _sessionProcess0StartTime, "chrome");
 		}
 		catch
 		{

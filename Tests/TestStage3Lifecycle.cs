@@ -25,12 +25,16 @@ namespace LushCare.Tests
             SubTest_JobObject_TimeoutCleanup();
             SubTest_JobObject_HardTermination();
             SubTest_ExternalProcess_NotAffectedByCleanup();
+            SubTest_RejectMissingIdentity_ProcessStaysAlive();
+            SubTest_RejectWrongIdentity_ProcessStaysAlive();
+            SubTest_VerifyAndTerminateOwnedProcess_ValidHandle();
 
             Console.WriteLine();
             Console.WriteLine("================================================================================");
             double passRate = totalCount > 0 ? (double)passCount / totalCount * 100.0 : 0.0;
             Console.WriteLine(string.Format("KẾT QUẢ KIỂM THỬ: {0}/{1} PASS ({2:F1}%) - GIAI ĐOẠN 3 ĐẠT CHUẨN!", passCount, totalCount, passRate));
             Console.WriteLine("================================================================================");
+            Environment.Exit(passCount == totalCount ? 0 : 1);
         }
 
         static void Assert(bool condition, string testName, string detail)
@@ -316,6 +320,125 @@ class Program
 
             Assert(allPassed, "Xác minh Chrome ngoài phiên không bị ảnh hưởng (Chống PID recycling)",
                 string.Format("- External PID {0} được bảo toàn nguyên vẹn, HasExited kết hợp StartTime ngăn chặn triệt để diệt nhầm ngoài phiên", extPid));
+        }
+
+        static void SubTest_RejectMissingIdentity_ProcessStaysAlive()
+        {
+            ProcessStartInfo psi = new ProcessStartInfo("cmd.exe", "/c ping -n 10 127.0.0.1 >nul")
+            {
+                CreateNoWindow = true,
+                UseShellExecute = false
+            };
+            using (Process target = Process.Start(psi))
+            {
+                int pid = target.Id;
+                DateTime startTime = target.StartTime;
+
+                try
+                {
+                    bool rejectNullStartCheck = !JobObject.IsSessionProcessStillAliveAndOwned(target, pid, null, "cmd");
+                    bool rejectNullStartKill = !JobObject.VerifyAndTerminateOwnedProcess(target, pid, null, "cmd");
+
+                    bool rejectNullNameCheck = !JobObject.IsSessionProcessStillAliveAndOwned(target, pid, startTime, null);
+                    bool rejectEmptyNameKill = !JobObject.VerifyAndTerminateOwnedProcess(target, pid, startTime, "");
+                    bool rejectWhitespaceNameKill = !JobObject.VerifyAndTerminateOwnedProcess(target, pid, startTime, "   ");
+
+                    bool rejectNullProcessCheck = !JobObject.IsSessionProcessStillAliveAndOwned(null, pid, startTime, "cmd");
+                    bool rejectNullProcessKill = !JobObject.VerifyAndTerminateOwnedProcess(null, pid, startTime, "cmd");
+
+                    bool rejectZeroPidCheck = !JobObject.IsSessionProcessStillAliveAndOwned(target, 0, startTime, "cmd");
+                    bool rejectNegativePidKill = !JobObject.VerifyAndTerminateOwnedProcess(target, -1, startTime, "cmd");
+
+                    target.Refresh();
+                    bool stillAlive = !target.HasExited;
+
+                    bool passed = rejectNullStartCheck && rejectNullStartKill
+                        && rejectNullNameCheck && rejectEmptyNameKill && rejectWhitespaceNameKill
+                        && rejectNullProcessCheck && rejectNullProcessKill
+                        && rejectZeroPidCheck && rejectNegativePidKill
+                        && stillAlive;
+
+                    Assert(passed, "Từ chối thiếu định danh (null StartTime / null-empty keyword / null Process / PID <= 0)",
+                        string.Format("- PID {0} vẫn sống an toàn, tất cả trường hợp thiếu định danh đều bị từ chối", pid));
+                }
+                finally
+                {
+                    try { if (!target.HasExited) target.Kill(); } catch { }
+                }
+            }
+        }
+
+        static void SubTest_RejectWrongIdentity_ProcessStaysAlive()
+        {
+            ProcessStartInfo psi = new ProcessStartInfo("cmd.exe", "/c ping -n 10 127.0.0.1 >nul")
+            {
+                CreateNoWindow = true,
+                UseShellExecute = false
+            };
+            using (Process target = Process.Start(psi))
+            {
+                int pid = target.Id;
+                DateTime startTime = target.StartTime;
+                DateTime recycledStartTime = startTime.AddMinutes(-30);
+
+                try
+                {
+                    bool rejectWrongNameCheck = !JobObject.IsSessionProcessStillAliveAndOwned(target, pid, startTime, "chrome");
+                    bool rejectWrongNameKill = !JobObject.VerifyAndTerminateOwnedProcess(target, pid, startTime, "chrome");
+
+                    bool rejectWrongStartCheck = !JobObject.IsSessionProcessStillAliveAndOwned(target, pid, recycledStartTime, "cmd");
+                    bool rejectWrongStartKill = !JobObject.VerifyAndTerminateOwnedProcess(target, pid, recycledStartTime, "cmd");
+
+                    bool rejectWrongPidCheck = !JobObject.IsSessionProcessStillAliveAndOwned(target, pid + 1, startTime, "cmd");
+                    bool rejectWrongPidKill = !JobObject.VerifyAndTerminateOwnedProcess(target, pid + 1, startTime, "cmd");
+
+                    target.Refresh();
+                    bool stillAlive = !target.HasExited;
+
+                    bool passed = rejectWrongNameCheck && rejectWrongNameKill
+                        && rejectWrongStartCheck && rejectWrongStartKill
+                        && rejectWrongPidCheck && rejectWrongPidKill
+                        && stillAlive;
+
+                    Assert(passed, "Từ chối sai định danh (sai keyword / sai StartTime / process.Id != recordedPid)",
+                        string.Format("- PID {0} vẫn sống an toàn, ngăn chặn sai lệch danh tính và PID recycling", pid));
+                }
+                finally
+                {
+                    try { if (!target.HasExited) target.Kill(); } catch { }
+                }
+            }
+        }
+
+        static void SubTest_VerifyAndTerminateOwnedProcess_ValidHandle()
+        {
+            ProcessStartInfo psi = new ProcessStartInfo("cmd.exe", "/c ping -n 15 127.0.0.1 >nul")
+            {
+                CreateNoWindow = true,
+                UseShellExecute = false
+            };
+            using (Process owned = Process.Start(psi))
+            {
+                int pid = owned.Id;
+                DateTime startTime = owned.StartTime;
+
+                try
+                {
+                    bool verifiedAlive = JobObject.IsSessionProcessStillAliveAndOwned(owned, pid, startTime, "cmd");
+                    bool terminated = JobObject.VerifyAndTerminateOwnedProcess(owned, pid, startTime, "cmd");
+                    owned.Refresh();
+                    bool hasExited = owned.HasExited;
+                    bool secondCallRejected = !JobObject.VerifyAndTerminateOwnedProcess(owned, pid, startTime, "cmd");
+
+                    Assert(verifiedAlive && terminated && hasExited && secondCallRejected,
+                        "Kết thúc tiến trình qua đúng handle đã xác minh khi đủ định danh hợp lệ",
+                        string.Format("- PID {0} được xác minh trên cùng handle, TerminateProcess thành công và không thể gọi lại sau khi thoát", pid));
+                }
+                finally
+                {
+                    try { if (!owned.HasExited) owned.Kill(); } catch { }
+                }
+            }
         }
     }
 }

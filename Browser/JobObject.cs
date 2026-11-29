@@ -1,6 +1,9 @@
 using System;
 using System.Diagnostics;
+using System.IO;
 using System.Runtime.InteropServices;
+using System.Text;
+using FILETIME = System.Runtime.InteropServices.ComTypes.FILETIME;
 
 namespace LushCare.Browser
 {
@@ -30,10 +33,36 @@ namespace LushCare.Browser
         [DllImport("kernel32.dll", SetLastError = true)]
         private static extern bool CloseHandle(IntPtr hObject);
 
+        [DllImport("kernel32.dll", SetLastError = true)]
+        private static extern bool TerminateProcess(IntPtr hProcess, uint uExitCode);
+
+        [DllImport("kernel32.dll", SetLastError = true)]
+        private static extern uint GetProcessId(IntPtr hProcess);
+
+        [DllImport("kernel32.dll", SetLastError = true)]
+        private static extern uint WaitForSingleObject(IntPtr hHandle, uint dwMilliseconds);
+
+        [DllImport("kernel32.dll", SetLastError = true)]
+        private static extern bool GetProcessTimes(
+            IntPtr hProcess,
+            out FILETIME lpCreationTime,
+            out FILETIME lpExitTime,
+            out FILETIME lpKernelTime,
+            out FILETIME lpUserTime);
+
+        [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+        private static extern bool QueryFullProcessImageName(
+            IntPtr hProcess,
+            uint dwFlags,
+            StringBuilder lpExeName,
+            ref uint lpdwSize);
+
         private const int JobObjectExtendedLimitInformation = 9;
         private const uint JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE = 0x2000;
         private const uint PROCESS_TERMINATE = 0x0001;
         private const uint PROCESS_SET_QUOTA = 0x0100;
+        private const uint WAIT_OBJECT_0 = 0x00000000;
+        private const uint WAIT_TIMEOUT = 0x00000102;
 
         [StructLayout(LayoutKind.Sequential)]
         private struct IO_COUNTERS
@@ -226,73 +255,139 @@ namespace LushCare.Browser
         }
 
         /// <summary>
-        /// Xác minh tiến trình có còn sống và thực sự thuộc về phiên làm việc này hay không.
-        /// Chống hiện tượng PID recycling (hệ điều hành cấp lại PID của tiến trình đã chết cho tiến trình khác).
-        /// HasExited riêng lẻ chưa đủ để xác minh quyền sở hữu.
+        /// Xác minh trực tiếp trên chính handle của đối tượng Process (không mở lại theo PID)
+        /// rằng tiến trình đang sống và đầy đủ định danh thuộc về phiên làm việc này.
+        /// Bắt buộc từ chối khi thiếu hoặc sai bất kỳ định danh nào.
         /// </summary>
-        public static bool IsSessionProcessStillAliveAndOwned(Process process, int recordedPid, DateTime? recordedStartTime, string expectedNameKeyword = null)
+        private static bool TryVerifyOwnedProcessHandle(
+            Process process,
+            int recordedPid,
+            DateTime? recordedStartTime,
+            string expectedNameKeyword,
+            out IntPtr verifiedHandle)
         {
-            int targetPid = (process != null) ? process.Id : recordedPid;
-            if (targetPid <= 0) return false;
+            verifiedHandle = IntPtr.Zero;
+
+            if (process == null ||
+                recordedPid <= 0 ||
+                !recordedStartTime.HasValue ||
+                string.IsNullOrWhiteSpace(expectedNameKeyword))
+            {
+                return false;
+            }
 
             try
             {
-                if (process != null)
-                {
-                    try
-                    {
-                        if (process.HasExited) return false;
-                    }
-                    catch
-                    {
-                        return false;
-                    }
-                }
-
-                Process current = Process.GetProcessById(targetPid);
-                if (current == null) return false;
-
-                try
-                {
-                    if (current.HasExited) return false;
-                }
-                catch
+                if (process.HasExited)
                 {
                     return false;
                 }
 
-                // 1. Xác minh tên tiến trình khớp mong đợi (chống diệt nhầm process khác loại)
-                if (!string.IsNullOrEmpty(expectedNameKeyword))
+                if (process.Id != recordedPid)
                 {
-                    string actualName = current.ProcessName.ToLowerInvariant();
-                    if (!actualName.Contains(expectedNameKeyword.ToLowerInvariant()))
-                    {
-                        return false;
-                    }
+                    return false;
                 }
 
-                // 2. Xác minh thời điểm khởi tạo (StartTime) để bảo đảm đúng phiên, chống PID recycling
-                if (recordedStartTime.HasValue)
+                IntPtr hProcess = process.Handle;
+                if (hProcess == IntPtr.Zero)
                 {
-                    try
-                    {
-                        if (Math.Abs((current.StartTime - recordedStartTime.Value).TotalSeconds) > 1.0)
-                        {
-                            return false; // PID đã bị tiến trình khác ngoài phiên chiếm giữ
-                        }
-                    }
-                    catch
-                    {
-                        return false;
-                    }
+                    return false;
+                }
+
+                // 1. Xác minh PID và trạng thái còn sống trực tiếp trên chính kernel handle đó
+                uint handlePid = GetProcessId(hProcess);
+                if (handlePid == 0 || handlePid != (uint)recordedPid)
+                {
+                    return false;
+                }
+
+                if (WaitForSingleObject(hProcess, 0) != WAIT_TIMEOUT)
+                {
+                    return false;
+                }
+
+                // 2. Xác minh StartTime trực tiếp trên chính handle (chống PID recycling)
+                if (!GetProcessTimes(hProcess, out FILETIME creationTime, out _, out _, out _))
+                {
+                    return false;
+                }
+
+                long creationFileTime = (((long)creationTime.dwHighDateTime) << 32) | (uint)creationTime.dwLowDateTime;
+                DateTime actualStartUtc = DateTime.FromFileTimeUtc(creationFileTime);
+                DateTime expectedStartUtc = recordedStartTime.Value.Kind == DateTimeKind.Utc
+                    ? recordedStartTime.Value
+                    : recordedStartTime.Value.ToUniversalTime();
+
+                if (Math.Abs((actualStartUtc - expectedStartUtc).TotalSeconds) > 1.0)
+                {
+                    return false;
+                }
+
+                // 3. Xác minh tên tiến trình trực tiếp trên chính handle (tránh mở lại theo PID)
+                uint capacity = 1024;
+                var exePathBuilder = new StringBuilder((int)capacity);
+                if (!QueryFullProcessImageName(hProcess, 0, exePathBuilder, ref capacity) || capacity == 0)
+                {
+                    return false;
+                }
+
+                string imageName = Path.GetFileNameWithoutExtension(exePathBuilder.ToString());
+                if (string.IsNullOrEmpty(imageName) ||
+                    imageName.IndexOf(expectedNameKeyword.Trim(), StringComparison.OrdinalIgnoreCase) < 0)
+                {
+                    return false;
+                }
+
+                verifiedHandle = hProcess;
+                return true;
+            }
+            catch
+            {
+                verifiedHandle = IntPtr.Zero;
+                return false;
+            }
+        }
+
+        /// <summary>
+        /// Xác minh tiến trình có còn sống và thực sự thuộc về phiên làm việc này hay không.
+        /// Bắt buộc đầy đủ process != null, recordedPid &gt; 0, recordedStartTime != null, expectedNameKeyword != null/rỗng.
+        /// </summary>
+        public static bool IsSessionProcessStillAliveAndOwned(Process process, int recordedPid, DateTime? recordedStartTime, string expectedNameKeyword = null)
+        {
+            return TryVerifyOwnedProcessHandle(process, recordedPid, recordedStartTime, expectedNameKeyword, out _);
+        }
+
+        /// <summary>
+        /// Xác minh đầy đủ định danh thuộc phiên trên chính handle của đối tượng Process và
+        /// kết thúc trực tiếp qua CÙNG handle đó bằng TerminateProcess (không mở lại hay taskkill theo PID).
+        /// </summary>
+        public static bool VerifyAndTerminateOwnedProcess(
+            Process process,
+            int recordedPid,
+            DateTime? recordedStartTime,
+            string expectedNameKeyword,
+            uint exitCode = 1,
+            int waitExitMs = 1500)
+        {
+            if (!TryVerifyOwnedProcessHandle(process, recordedPid, recordedStartTime, expectedNameKeyword, out IntPtr verifiedHandle))
+            {
+                return false;
+            }
+
+            try
+            {
+                bool terminated = TerminateProcess(verifiedHandle, exitCode);
+                if (!terminated)
+                {
+                    return WaitForSingleObject(verifiedHandle, 0) == WAIT_OBJECT_0;
+                }
+
+                if (waitExitMs > 0)
+                {
+                    WaitForSingleObject(verifiedHandle, (uint)waitExitMs);
                 }
 
                 return true;
-            }
-            catch (ArgumentException)
-            {
-                // Tiến trình không tồn tại (đã thoát)
-                return false;
             }
             catch
             {
