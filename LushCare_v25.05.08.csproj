@@ -30,6 +30,8 @@
     <None Remove="Tests\**" />
     <Compile Remove="staging_release\**" />
     <None Remove="staging_release\**" />
+    <Compile Remove="Support\CommomStub.cs" />
+    <None Remove="Support\CommomStub.cs" />
     <None Include="icons\**">
       <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
     </None>

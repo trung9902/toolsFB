@@ -7,10 +7,15 @@ using System.IO;
 using System.Linq;
 using System.Security.Cryptography;
 using System.Text.RegularExpressions;
+#if !PROXY_TEST_ONLY
+using System.Data.SQLite;
+using System.Threading;
+using System.Threading.Tasks;
+#endif
 
 namespace LushCareTests
 {
-    class Program
+    public partial class Program
     {
         static int passedCount = 0;
         static int failedCount = 0;
@@ -43,6 +48,7 @@ namespace LushCareTests
             Console.WriteLine($"Thời gian bắt đầu: {DateTime.Now:yyyy-MM-dd HH:mm:ss}");
             Console.WriteLine();
 
+#if !PROXY_TEST_ONLY
             if (args != null && args.Any(arg => string.Equals(arg, "--jev-only", StringComparison.OrdinalIgnoreCase)))
             {
                 TestJevSecureConfigurationSuite();
@@ -50,14 +56,24 @@ namespace LushCareTests
                 Environment.Exit(failedCount == 0 ? 0 : 1);
             }
 
-            Test2FABase32Offline();
-            TestCheckpointClassifier();
-            TestProxyHelperParse();
-            TestPrepareAntiDetectionSelfie();
-            TestCookieVaultSuite();
-            TestDatabaseAutoBackupHubSuite();
-            TestQuickSelectorSuite();
-            TestJevSecureConfigurationSuite();
+            if (args != null && args.Any(arg => string.Equals(arg, "--all", StringComparison.OrdinalIgnoreCase)))
+            {
+                Test2FABase32Offline();
+                TestCheckpointClassifier();
+                TestProxyHelperParse();
+                TestPrepareAntiDetectionSelfie();
+                TestCookieVaultSuite();
+                TestDatabaseAutoBackupHubSuite();
+                TestQuickSelectorSuite();
+                TestJevSecureConfigurationSuite();
+                TestUnifiedInboxSuite();
+                LushCare.Tests.TestStage3Lifecycle.RunAll();
+                passedCount += LushCare.Tests.TestStage3Lifecycle.passCount;
+                failedCount += (LushCare.Tests.TestStage3Lifecycle.totalCount - LushCare.Tests.TestStage3Lifecycle.passCount);
+            }
+#endif
+
+            TestProxyAuthSecuritySuite();
 
             Console.WriteLine();
             Console.WriteLine("================================================================================");
@@ -67,6 +83,7 @@ namespace LushCareTests
             Environment.Exit(failedCount == 0 ? 0 : 1);
         }
 
+#if !PROXY_TEST_ONLY
         static void Test2FABase32Offline()
         {
             Console.WriteLine("--- 1. KIỂM THỬ GIẢI MÃ 2FA BASE32 OFFLINE TỐC ĐỘ CAO ---");
@@ -325,47 +342,367 @@ namespace LushCareTests
         {
             Console.WriteLine("--- 6. KIỂM THỬ TỰ ĐỘNG SAO LƯU 7 NGÀY & KHÔI PHỤC DATABASE SQLITE ---");
 
-            // Test 1: GetDatabasePath
-            string dbPath = DatabaseAutoBackupHub.GetDatabasePath();
-            Assert(!string.IsNullOrEmpty(dbPath) && (dbPath.EndsWith(".sqlite") || dbPath.EndsWith(".db")),
-                "GetDatabasePath định vị chính xác đường dẫn SQLite DB", $"- Path: {dbPath}");
+            string tempRoot = Path.Combine(Path.GetTempPath(), "lushcare_backup_test_" + Guid.NewGuid().ToString("N"));
+            string prevOverride = DatabaseAutoBackupHub.BaseDirectoryOverride;
+            try
+            {
+                Directory.CreateDirectory(Path.Combine(tempRoot, "database"));
+                DatabaseAutoBackupHub.BaseDirectoryOverride = tempRoot;
 
-            // Test 2: GetBackupDirectory
-            string backupDir = DatabaseAutoBackupHub.GetBackupDirectory();
-            Assert(!string.IsNullOrEmpty(backupDir) && Directory.Exists(backupDir),
-                "GetBackupDirectory tự động tạo và định vị thư mục backup", $"- BackupDir: {backupDir}");
+                // Khởi tạo SQLite DB mẫu chuẩn WAL trong sandbox cô lập
+                string seedDbPath = Path.Combine(tempRoot, "database", "db_lushcare.sqlite");
+                InitializeSeedSqliteDb(seedDbPath, 5);
 
-            // Test 3: CreateBackup
-            string backupFile = DatabaseAutoBackupHub.CreateBackup("manual_test");
-            Assert(!string.IsNullOrEmpty(backupFile) && File.Exists(backupFile),
-                "CreateBackup tạo bản sao lưu thành công với cơ chế an toàn", $"- File: {backupFile}");
+                // Test 1: GetDatabasePath
+                string dbPath = DatabaseAutoBackupHub.GetDatabasePath();
+                Assert(!string.IsNullOrEmpty(dbPath) && (dbPath.EndsWith(".sqlite") || dbPath.EndsWith(".db")),
+                    "GetDatabasePath định vị chính xác đường dẫn SQLite DB", $"- Path: {dbPath}");
 
-            // Test 4: File naming pattern check
-            string fileName = Path.GetFileName(backupFile);
-            bool nameMatches = Regex.IsMatch(fileName, @"^db_(lushcare|maxcare)_backup_\d{8}_\d{6}.*\.sqlite$");
-            Assert(nameMatches, "Tên file backup chuẩn format: db_*_backup_yyyyMMdd_HHmmss.sqlite", $"- Name: {fileName}");
+                // Test 2: GetBackupDirectory
+                string backupDir = DatabaseAutoBackupHub.GetBackupDirectory();
+                Assert(!string.IsNullOrEmpty(backupDir) && Directory.Exists(backupDir),
+                    "GetBackupDirectory tự động tạo và định vị thư mục backup", $"- BackupDir: {backupDir}");
 
-            // Test 5: GetBackupList
-            var backupList = DatabaseAutoBackupHub.GetBackupList();
-            Assert(backupList != null && backupList.Count > 0 && backupList.Any(f => f.FullName == backupFile),
-                "GetBackupList nạp danh sách bản sao lưu thành công", $"- Tổng số bản backup: {backupList?.Count}");
+                // Test 3: CreateBackup
+                string backupFile = DatabaseAutoBackupHub.CreateBackup("manual_test");
+                Assert(!string.IsNullOrEmpty(backupFile) && File.Exists(backupFile),
+                    "CreateBackup tạo bản sao lưu thành công với cơ chế an toàn", $"- File: {backupFile}");
 
-            // Test 6: PruneOldBackups
-            DatabaseAutoBackupHub.PruneOldBackups(7);
-            var prunedList = DatabaseAutoBackupHub.GetBackupList();
-            Assert(prunedList.Count <= 7, "PruneOldBackups giới hạn tối đa 7 bản sao lưu gần nhất", $"- Còn lại: {prunedList.Count} bản");
+                // Test 4: File naming pattern check
+                string fileName = Path.GetFileName(backupFile);
+                bool nameMatches = Regex.IsMatch(fileName, @"^db_(lushcare|maxcare)_backup_\d{8}_\d{6}.*\.sqlite$");
+                Assert(nameMatches, "Tên file backup chuẩn format: db_*_backup_yyyyMMdd_HHmmss.sqlite", $"- Name: {fileName}");
 
-            // Test 7: RestoreBackup
-            bool restoreSuccess = DatabaseAutoBackupHub.RestoreBackup(backupFile, out string restoreError);
-            Assert(restoreSuccess && string.IsNullOrEmpty(restoreError),
-                "RestoreBackup khôi phục SQLite database an toàn và toàn vẹn", $"- Error: {restoreError ?? "none"}");
+                // Test 5: GetBackupList
+                var backupList = DatabaseAutoBackupHub.GetBackupList();
+                Assert(backupList != null && backupList.Count > 0 && backupList.Any(f => f.FullName == backupFile),
+                    "GetBackupList nạp danh sách bản sao lưu thành công", $"- Tổng số bản backup: {backupList?.Count}");
 
-            // Test 8: Backup before restore check (.bak)
-            var dir = new DirectoryInfo(backupDir);
-            var bakFiles = dir.GetFiles("db_before_restore_*.sqlite.bak");
-            Assert(bakFiles.Length > 0, "RestoreBackup tự động tạo bản sao an toàn trước khi ghi đè (.sqlite.bak)", $"- Số bản pre-restore: {bakFiles.Length}");
+                // Test 6: PruneOldBackups
+                DatabaseAutoBackupHub.PruneOldBackups(7);
+                var prunedList = DatabaseAutoBackupHub.GetBackupList();
+                Assert(prunedList.Count <= 7, "PruneOldBackups giới hạn tối đa 7 bản sao lưu gần nhất", $"- Còn lại: {prunedList.Count} bản");
+
+                // Test 7: RestoreBackup
+                bool restoreSuccess = DatabaseAutoBackupHub.RestoreBackup(backupFile, out string restoreError);
+                Assert(restoreSuccess && string.IsNullOrEmpty(restoreError),
+                    "RestoreBackup khôi phục SQLite database an toàn và toàn vẹn", $"- Error: {restoreError ?? "none"}");
+
+                // Test 8: Backup before restore check (.bak)
+                var dir = new DirectoryInfo(backupDir);
+                var bakFiles = dir.GetFiles("db_before_restore_*.sqlite.bak");
+                Assert(bakFiles.Length > 0, "RestoreBackup tự động tạo bản sao an toàn trước khi ghi đè (.sqlite.bak)", $"- Số bản pre-restore: {bakFiles.Length}");
+
+                // Test 9-12: Kiểm thử sao lưu & khôi phục khi có ghi đồng thời + từ chối corrupt
+                TestBackupRestore_WithConcurrentWrites();
+            }
+            finally
+            {
+                DatabaseAutoBackupHub.BaseDirectoryOverride = prevOverride;
+                try { SQLiteConnection.ClearAllPools(); } catch { }
+                try { if (Directory.Exists(tempRoot)) Directory.Delete(tempRoot, true); } catch { }
+            }
 
             Console.WriteLine();
+        }
+
+        static void InitializeSeedSqliteDb(string dbPath, int rowCount)
+        {
+            string connStr = $"Data Source={dbPath};Version=3;Pooling=False;BusyTimeout=5000;";
+            using (var conn = new SQLiteConnection(connStr))
+            {
+                conn.Open();
+                using (var cmd = new SQLiteCommand(conn))
+                {
+                    cmd.CommandText = "PRAGMA journal_mode=WAL; CREATE TABLE IF NOT EXISTS accounts (id INTEGER PRIMARY KEY AUTOINCREMENT, uid TEXT NOT NULL, note TEXT);";
+                    cmd.ExecuteNonQuery();
+
+                    using (var tx = conn.BeginTransaction())
+                    {
+                        cmd.Transaction = tx;
+                        for (int i = 0; i < rowCount; i++)
+                        {
+                            cmd.CommandText = $"INSERT INTO accounts (uid, note) VALUES ('100000000{i}', 'seed_{i}');";
+                            cmd.ExecuteNonQuery();
+                        }
+                        tx.Commit();
+                    }
+                }
+            }
+        }
+
+        static (bool isOk, long rowCount, bool hasAccountsTable) InspectLiveSqliteDb(string dbPath)
+        {
+            string connStr = $"Data Source={dbPath};Version=3;Pooling=False;BusyTimeout=5000;";
+            using (var conn = new SQLiteConnection(connStr))
+            {
+                conn.Open();
+                bool integrityOk = false;
+                using (var cmd = new SQLiteCommand("PRAGMA integrity_check;", conn))
+                {
+                    object res = cmd.ExecuteScalar();
+                    integrityOk = string.Equals(res?.ToString(), "ok", StringComparison.OrdinalIgnoreCase);
+                }
+
+                bool hasTable = false;
+                using (var cmd = new SQLiteCommand("SELECT COUNT(*) FROM sqlite_master WHERE type='table' AND name='accounts';", conn))
+                {
+                    hasTable = Convert.ToInt64(cmd.ExecuteScalar()) == 1;
+                }
+
+                long count = 0;
+                if (hasTable)
+                {
+                    using (var cmd = new SQLiteCommand("SELECT COUNT(*) FROM accounts;", conn))
+                    {
+                        count = Convert.ToInt64(cmd.ExecuteScalar());
+                    }
+                }
+
+                return (integrityOk, count, hasTable);
+            }
+        }
+
+        static void TestBackupRestore_WithConcurrentWrites()
+        {
+            string tempRoot = Path.Combine(Path.GetTempPath(), "lushcare_concurrent_db_" + Guid.NewGuid().ToString("N"));
+            string tempCorruptRoot = Path.Combine(Path.GetTempPath(), "lushcare_corrupt_db_" + Guid.NewGuid().ToString("N"));
+            string prevOverride = DatabaseAutoBackupHub.BaseDirectoryOverride;
+
+            try
+            {
+                Directory.CreateDirectory(Path.Combine(tempRoot, "database"));
+                DatabaseAutoBackupHub.BaseDirectoryOverride = tempRoot;
+
+                string dbPath = Path.Combine(tempRoot, "database", "db_lushcare.sqlite");
+                InitializeSeedSqliteDb(dbPath, 10);
+
+                string baselineBackup = DatabaseAutoBackupHub.CreateBackup("baseline");
+                Assert(!string.IsNullOrEmpty(baselineBackup) && File.Exists(baselineBackup),
+                    "ConcurrentTest: Tạo bản backup baseline hợp lệ trước khi ghi đồng thời",
+                    $"- Baseline: {Path.GetFileName(baselineBackup)}");
+
+                // (a1) CreateBackup khi đang có task ghi đồng thời
+                long concurrentWritesA = 0;
+                using (var ctsA = new CancellationTokenSource())
+                {
+                    Task writerA = Task.Run(() =>
+                    {
+                        string wConnStr = $"Data Source={dbPath};Version=3;Journal Mode=WAL;Pooling=False;BusyTimeout=5000;";
+                        int seq = 0;
+                        while (!ctsA.IsCancellationRequested)
+                        {
+                            try
+                            {
+                                using (var conn = new SQLiteConnection(wConnStr))
+                                {
+                                    conn.Open();
+                                    using (var cmd = new SQLiteCommand($"INSERT INTO accounts (uid, note) VALUES ('2000_{seq}', 'concurrent_a');", conn))
+                                    {
+                                        cmd.ExecuteNonQuery();
+                                    }
+                                }
+                                Interlocked.Increment(ref concurrentWritesA);
+                                seq++;
+                            }
+                            catch
+                            {
+                            }
+                            Thread.Sleep(10);
+                        }
+                    });
+
+                    Stopwatch swWaitA = Stopwatch.StartNew();
+                    while (Interlocked.Read(ref concurrentWritesA) < 5 && swWaitA.ElapsedMilliseconds < 4000)
+                    {
+                        Thread.Sleep(20);
+                    }
+
+                    string concurrentBackup1 = DatabaseAutoBackupHub.CreateBackup("concurrent_1");
+                    Thread.Sleep(30);
+                    string concurrentBackup2 = DatabaseAutoBackupHub.CreateBackup("concurrent_2");
+
+                    ctsA.Cancel();
+                    writerA.Wait(5000);
+
+                    string backupDir = DatabaseAutoBackupHub.GetBackupDirectory();
+                    bool noStagingLeft = Directory.GetFiles(backupDir, "*.tmp").Length == 0
+                        && Directory.GetFiles(backupDir, ".staging_*").Length == 0;
+                    bool b1Ok = !string.IsNullOrEmpty(concurrentBackup1)
+                        && File.Exists(concurrentBackup1)
+                        && !File.Exists(concurrentBackup1 + "-wal")
+                        && DatabaseAutoBackupHub.VerifySqliteIntegrity(concurrentBackup1, out _);
+                    bool b2Ok = !string.IsNullOrEmpty(concurrentBackup2)
+                        && File.Exists(concurrentBackup2)
+                        && !File.Exists(concurrentBackup2 + "-wal")
+                        && DatabaseAutoBackupHub.VerifySqliteIntegrity(concurrentBackup2, out _);
+                    var listed = DatabaseAutoBackupHub.GetBackupList();
+                    bool bothListed = listed.Any(f => f.FullName == concurrentBackup1) && listed.Any(f => f.FullName == concurrentBackup2);
+
+                    Assert(b1Ok && b2Ok && bothListed && noStagingLeft && Interlocked.Read(ref concurrentWritesA) >= 5,
+                        "CreateBackup khi đang có ghi đồng thời chỉ công bố bản sao đạt integrity_check == ok (không để lại staging)",
+                        $"- Writes: {Interlocked.Read(ref concurrentWritesA)}, Backups: {listed.Count}, NoTmpLeft: {noStagingLeft}");
+                }
+
+                // (a2) Trường hợp tạo/xác minh thất bại không để lại file rác/corrupt trong GetBackupList()
+                Directory.CreateDirectory(Path.Combine(tempCorruptRoot, "database"));
+                string corruptSrcDb = Path.Combine(tempCorruptRoot, "database", "db_lushcare.sqlite");
+                File.WriteAllText(corruptSrcDb, "CORRUPTED_NOT_SQLITE_DATABASE_HEADER_PAYLOAD_" + new string('X', 512));
+
+                DatabaseAutoBackupHub.BaseDirectoryOverride = tempCorruptRoot;
+                string failedBackup = DatabaseAutoBackupHub.CreateBackup("corrupt_source");
+                var corruptDirBackups = DatabaseAutoBackupHub.GetBackupList();
+                string[] allCorruptDirFiles = Directory.GetFiles(DatabaseAutoBackupHub.GetBackupDirectory());
+
+                // Kiểm tra thêm DB có header SQLite thật nhưng trang B-tree bị hỏng
+                File.Copy(baselineBackup, corruptSrcDb, true);
+                byte[] corruptBytes = File.ReadAllBytes(corruptSrcDb);
+                if (corruptBytes.Length > 4096)
+                {
+                    for (int i = 4096; i < Math.Min(corruptBytes.Length, 8192); i++)
+                    {
+                        corruptBytes[i] ^= 0xFF;
+                    }
+                    File.WriteAllBytes(corruptSrcDb, corruptBytes);
+                }
+                string failedBtreeBackup = DatabaseAutoBackupHub.CreateBackup("corrupt_btree");
+                var corruptBtreeList = DatabaseAutoBackupHub.GetBackupList();
+                string[] allBtreeDirFiles = Directory.GetFiles(DatabaseAutoBackupHub.GetBackupDirectory());
+
+                Assert(failedBackup == null && corruptDirBackups.Count == 0 && allCorruptDirFiles.Length == 0
+                    && failedBtreeBackup == null && corruptBtreeList.Count == 0 && allBtreeDirFiles.Length == 0,
+                    "CreateBackup thất bại / nguồn corrupt không để lại file rác hoặc corrupt trong GetBackupList()",
+                    $"- Returned: {failedBackup ?? "null"}/{failedBtreeBackup ?? "null"}, Listed: {corruptBtreeList.Count}, FilesInBackupDir: {allBtreeDirFiles.Length}");
+
+                // Quay lại sandbox DB hợp lệ
+                DatabaseAutoBackupHub.BaseDirectoryOverride = tempRoot;
+
+                // (b1) Từ chối file backup corrupt (cả rác, rỗng và hỏng trang B-tree) khi RestoreBackup trước khi chạm vào DB hiện tại
+                var beforeCorruptRestore = InspectLiveSqliteDb(dbPath);
+                string corruptBackupPath = Path.Combine(tempRoot, "corrupt_backup_input.sqlite");
+                File.WriteAllText(corruptBackupPath, "GARBAGE_CORRUPT_BACKUP_DATA_" + new string('Z', 512));
+                string emptyBackupPath = Path.Combine(tempRoot, "empty_backup_input.sqlite");
+                File.WriteAllBytes(emptyBackupPath, new byte[0]);
+                string corruptBtreeBackupPath = Path.Combine(tempRoot, "corrupt_btree_backup_input.sqlite");
+                File.WriteAllBytes(corruptBtreeBackupPath, corruptBytes);
+
+                bool rejectCorrupt = !DatabaseAutoBackupHub.RestoreBackup(corruptBackupPath, out string errCorrupt);
+                bool rejectEmpty = !DatabaseAutoBackupHub.RestoreBackup(emptyBackupPath, out string errEmpty);
+                bool rejectBtreeCorrupt = !DatabaseAutoBackupHub.RestoreBackup(corruptBtreeBackupPath, out string errBtree);
+                var afterCorruptRestore = InspectLiveSqliteDb(dbPath);
+
+                Assert(rejectCorrupt && !string.IsNullOrEmpty(errCorrupt)
+                    && rejectEmpty && !string.IsNullOrEmpty(errEmpty)
+                    && rejectBtreeCorrupt && !string.IsNullOrEmpty(errBtree)
+                    && afterCorruptRestore.isOk && afterCorruptRestore.rowCount == beforeCorruptRestore.rowCount,
+                    "RestoreBackup từ chối file backup corrupt/rỗng/hỏng B-tree trước khi chạm vào DB hiện tại",
+                    $"- Live rows unchanged: {afterCorruptRestore.rowCount}, Integrity: {afterCorruptRestore.isOk}");
+
+                // (b2) RestoreBackup TRONG KHI task ghi đồng thời VẪN ĐANG HOẠT ĐỘNG (không hủy writer trước)
+                long concurrentWritesB = 0;
+                bool restoreResultWhileWriting = false;
+                string restoreErrWhileWriting = null;
+                var preRestoreState = InspectLiveSqliteDb(dbPath);
+
+                using (var ctsB = new CancellationTokenSource())
+                {
+                    Task writerB = Task.Run(() =>
+                    {
+                        string wConnStr = $"Data Source={dbPath};Version=3;Journal Mode=WAL;Pooling=False;BusyTimeout=5000;";
+                        int seq = 0;
+                        while (!ctsB.IsCancellationRequested)
+                        {
+                            try
+                            {
+                                using (var conn = new SQLiteConnection(wConnStr))
+                                {
+                                    conn.Open();
+                                    using (var cmd = new SQLiteCommand($"INSERT INTO accounts (uid, note) VALUES ('3000_{seq}', 'concurrent_b');", conn))
+                                    {
+                                        cmd.ExecuteNonQuery();
+                                    }
+                                }
+                                Interlocked.Increment(ref concurrentWritesB);
+                                seq++;
+                            }
+                            catch
+                            {
+                            }
+                            Thread.Sleep(10);
+                        }
+                    });
+
+                    Stopwatch swWaitB = Stopwatch.StartNew();
+                    while (Interlocked.Read(ref concurrentWritesB) < 5 && swWaitB.ElapsedMilliseconds < 4000)
+                    {
+                        Thread.Sleep(20);
+                    }
+
+                    // Gọi RestoreBackup TRỰC TIẾP khi writerB vẫn đang chạy (chưa gọi ctsB.Cancel())
+                    restoreResultWhileWriting = DatabaseAutoBackupHub.RestoreBackup(baselineBackup, out restoreErrWhileWriting);
+
+                    // Chỉ dừng writer SAU KHI RestoreBackup đã trả về
+                    Thread.Sleep(80);
+                    ctsB.Cancel();
+                    writerB.Wait(5000);
+                }
+
+                SQLiteConnection.ClearAllPools();
+                var finalState = InspectLiveSqliteDb(dbPath);
+                bool dataConsistent = restoreResultWhileWriting
+                    ? (finalState.rowCount >= 10)
+                    : (!string.IsNullOrEmpty(restoreErrWhileWriting) && finalState.rowCount >= preRestoreState.rowCount);
+
+                Assert(finalState.isOk && finalState.hasAccountsTable && dataConsistent && Interlocked.Read(ref concurrentWritesB) >= 5,
+                    "RestoreBackup khi writer đang hoạt động giữ DB chính toàn vẹn (PRAGMA integrity_check == ok) và nhất quán",
+                    $"- RestoreResult: {restoreResultWhileWriting}, WritesBeforeStop: {Interlocked.Read(ref concurrentWritesB)}, FinalRows: {finalState.rowCount}, IntegrityOk: {finalState.isOk}, Err: {restoreErrWhileWriting ?? "none"}");
+
+                // (b3) Trường hợp writer giữ khóa giao dịch ghi độc quyền không thể chiếm quyền -> RestoreBackup từ chối/rollback nguyên vẹn
+                long rowsBeforeLockedRestore = finalState.rowCount;
+                bool lockedRestoreResult = true;
+                string lockedRestoreErr = null;
+                using (var lockReady = new ManualResetEventSlim(false))
+                using (var releaseLock = new ManualResetEventSlim(false))
+                {
+                    Task lockHolder = Task.Run(() =>
+                    {
+                        string lockConnStr = $"Data Source={dbPath};Version=3;Journal Mode=WAL;Pooling=False;BusyTimeout=5000;";
+                        using (var conn = new SQLiteConnection(lockConnStr))
+                        {
+                            conn.Open();
+                            using (var cmd = new SQLiteCommand("BEGIN EXCLUSIVE; INSERT INTO accounts (uid, note) VALUES ('4000_locked', 'held_tx');", conn))
+                            {
+                                cmd.ExecuteNonQuery();
+                            }
+                            lockReady.Set();
+                            releaseLock.Wait(15000);
+                            using (var commitCmd = new SQLiteCommand("COMMIT;", conn))
+                            {
+                                commitCmd.ExecuteNonQuery();
+                            }
+                        }
+                    });
+
+                    lockReady.Wait(3000);
+                    lockedRestoreResult = DatabaseAutoBackupHub.RestoreBackup(baselineBackup, out lockedRestoreErr);
+                    releaseLock.Set();
+                    lockHolder.Wait(5000);
+                }
+
+                SQLiteConnection.ClearAllPools();
+                var afterLockedState = InspectLiveSqliteDb(dbPath);
+                Assert(!lockedRestoreResult && !string.IsNullOrEmpty(lockedRestoreErr)
+                    && afterLockedState.isOk && afterLockedState.hasAccountsTable && afterLockedState.rowCount == rowsBeforeLockedRestore + 1,
+                    "RestoreBackup khi bị khóa ghi độc quyền thất bại an toàn / rollback giữ nguyên vẹn DB và dữ liệu",
+                    $"- RestoreResult: {lockedRestoreResult}, IntegrityOk: {afterLockedState.isOk}, Rows: {afterLockedState.rowCount}");
+            }
+            finally
+            {
+                DatabaseAutoBackupHub.BaseDirectoryOverride = prevOverride;
+                try { SQLiteConnection.ClearAllPools(); } catch { }
+                try { if (Directory.Exists(tempRoot)) Directory.Delete(tempRoot, true); } catch { }
+                try { if (Directory.Exists(tempCorruptRoot)) Directory.Delete(tempCorruptRoot, true); } catch { }
+            }
         }
 
         static void TestQuickSelectorSuite()
@@ -517,6 +854,46 @@ namespace LushCareTests
             Console.WriteLine();
         }
 
+        static void TestUnifiedInboxSuite()
+        {
+            Console.WriteLine("--- 10. KIỂM THỬ HỘP THƯ HỢP NHẤT UNIFIED INBOX & AI REPLY ---");
+
+            // Test 1: Khởi tạo database và bảng
+            UnifiedInboxDB.InitDatabase();
+            string dbPath = UnifiedInboxDB.GetDatabasePath();
+            Assert(File.Exists(dbPath), "Khởi tạo bảng inbox_threads và inbox_messages thành công", $"- DB: {Path.GetFileName(dbPath)}");
+
+            // Test 2: Nạp danh sách threads
+            var threads = UnifiedInboxDB.GetThreads();
+            Assert(threads != null && threads.Count >= 2, "GetThreads nạp danh sách hội thoại hợp nhất", $"- Số threads: {threads?.Count}");
+
+            // Test 3: Lọc thread theo Profile và Fanpage
+            var pageThreads = threads.Where(t => t.IsPage).ToList();
+            var profileThreads = threads.Where(t => !t.IsPage).ToList();
+            Assert(pageThreads.Count > 0 && profileThreads.Count > 0, "Phân tách chính xác hội thoại giữa Fanpage và Nick cá nhân", $"- Fanpage: {pageThreads.Count}, Profile: {profileThreads.Count}");
+
+            // Test 4: Lấy danh sách tin nhắn của cuộc hội thoại
+            string sampleThreadId = threads[0].ThreadId;
+            var messages = UnifiedInboxDB.GetMessages(sampleThreadId);
+            Assert(messages != null && messages.Count > 0, "GetMessages nạp chi tiết lịch sử tin nhắn", $"- Số tin nhắn: {messages?.Count}");
+
+            // Test 5: Gửi tin nhắn phản hồi và cập nhật Snippet
+            string testReply = "Chào bạn, đây là tin nhắn phản hồi kiểm thử tự động!";
+            UnifiedInboxDB.SaveOutgoingMessage(sampleThreadId, threads[0].AccountUid, threads[0].AccountName, testReply);
+            var updatedThreads = UnifiedInboxDB.GetThreads(threads[0].AccountUid);
+            var targetThread = updatedThreads.FirstOrDefault(t => t.ThreadId == sampleThreadId);
+            Assert(targetThread != null && targetThread.Snippet.Contains("Chào bạn"), "SaveOutgoingMessage lưu tin nhắn và cập nhật Snippet hội thoại", "");
+
+            // Test 6: AI Reply Generator
+            string aiPrice = FacebookUnifiedInboxHelper.GenerateAIReply("Cho mình hỏi giá sản phẩm này bao nhiêu?");
+            Assert(aiPrice.Contains("giá") || aiPrice.Contains("ưu đãi"), "AI Reply sinh câu trả lời tự động cho câu hỏi Giá sản phẩm", "");
+
+            string aiWarranty = FacebookUnifiedInboxHelper.GenerateAIReply("Chính sách bảo hành và đổi trả thế nào?");
+            Assert(aiWarranty.Contains("bảo hành") || aiWarranty.Contains("12 tháng"), "AI Reply sinh câu trả lời tự động cho câu hỏi Bảo hành", "");
+
+            Console.WriteLine();
+        }
+
         static string ComputeSha256(byte[] data)
         {
             using (var sha = SHA256.Create())
@@ -525,5 +902,6 @@ namespace LushCareTests
                 return BitConverter.ToString(hash).Replace("-", "").ToLowerInvariant();
             }
         }
+#endif
     }
 }

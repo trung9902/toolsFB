@@ -1,0 +1,4 @@
+/target:exe
+/out:Tests\TestDangBai.exe
+/langversion:latest
+Tests\TestDangBaiSuite.cs
