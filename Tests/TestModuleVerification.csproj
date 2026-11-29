@@ -18,11 +18,7 @@
   </ItemGroup>
 
   <ItemGroup>
-    <Reference Include="LushCare">
-      <HintPath Condition="'$(LushCareAssemblyPath)' == ''">..\bin\Debug\net48\LushCare.exe</HintPath>
-      <HintPath Condition="'$(LushCareAssemblyPath)' != ''">$(LushCareAssemblyPath)</HintPath>
-      <Private>False</Private>
-    </Reference>
+    <ProjectReference Include="..\LushCare_v25.05.08.csproj" />
     <Reference Include="System" />
     <Reference Include="System.Core" />
     <Reference Include="System.Data" />
